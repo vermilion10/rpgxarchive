@@ -1,0 +1,5 @@
+{
+  "gameRoot": "https://<game-host>/<path-to-webgl-build>/",
+  "cdnRoot": "https://<cdn-host>/asset_bundles/",
+  "serverType": "LIVE"
+}

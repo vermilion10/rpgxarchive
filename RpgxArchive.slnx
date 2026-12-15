@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RpgxArchive.Cli/RpgxArchive.Cli.csproj" />
+    <Project Path="src/RpgxArchive.Core/RpgxArchive.Core.csproj" />
+  </Folder>
+</Solution>
