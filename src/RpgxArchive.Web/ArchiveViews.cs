@@ -61,7 +61,26 @@ public sealed partial class ArchiveViews
 
     public sealed record UnitSummary(
         string Id, long CharacterId, string Name, string? NameEn, string Title, long Element, string ElementName,
-        long Rarity, string RarityName, string? Icon, string? Released, bool Limited);
+        long Rarity, string RarityName, string? Icon, string? Released, bool Limited,
+        string? Portrait, IReadOnlyList<string> Traits, string Availability, IReadOnlyList<string> Themes,
+        int? Year, bool HasSkin, bool HasAnimatedScene);
+
+    private const long SharedCharacterId = 999;
+
+    private static readonly (string Name, Regex Pattern)[] Themes =
+    [
+        ("New Year", new Regex("正月|新年|ニューイヤー|初詣|晴着|新春", RegexOptions.Compiled)),
+        ("Valentine", new Regex("バレンタイン|チョコ", RegexOptions.Compiled)),
+        ("White Day", new Regex("ホワイトデー", RegexOptions.Compiled)),
+        ("Bunny", new Regex("バニー", RegexOptions.Compiled)),
+        ("June Bride", new Regex("花嫁|ブライド|ウェディング", RegexOptions.Compiled)),
+        ("Summer", new Regex("水着|夏|サマー|ビーチ", RegexOptions.Compiled)),
+        ("Yukata", new Regex("浴衣", RegexOptions.Compiled)),
+        ("Oct 10", new Regex("10月10日|１０月１０日", RegexOptions.Compiled)),
+        ("Halloween", new Regex("ハロウィン", RegexOptions.Compiled)),
+        ("Christmas", new Regex("クリスマス|サンタ|聖夜", RegexOptions.Compiled)),
+        ("Maid", new Regex("メイド", RegexOptions.Compiled)),
+    ];
 
     public string ElementName(long element) =>
         element > 0 && element < ElementKeys.Length ? _data.Text(ElementKeys[element]) : element.ToString();
@@ -163,6 +182,14 @@ public sealed partial class ArchiveViews
                     .Where(s => s.Id > 0 && skills.ContainsKey(s.Id))
                     .Select(s => Skill(s.Slot, skills[s.Id], s.CutIn == 1)),
             }),
+            traits = summary?.Traits,
+            availability = summary?.Availability,
+            themes = summary?.Themes,
+            versions = _units.Value
+                .Where(u => summary is not null && u.Id != rootId &&
+                    ((u.CharacterId == summary.CharacterId && summary.CharacterId != SharedCharacterId) || u.Name == summary.Name))
+                .OrderBy(u => u.Released ?? "", StringComparer.Ordinal)
+                .ToList(),
             voices = hasDetail ? Voices(rootId, detail) : [],
             scenes = Scenes(rootId),
             images,
@@ -321,6 +348,19 @@ public sealed partial class ArchiveViews
         var contents = _data.Rows("GameUnit", "ContentsInfoByUnits")
             .GroupBy(c => Str(c, "unit_id"))
             .ToDictionary(g => g.Key, g => g.First());
+        var traits = _data.Rows("GameUnit", "UnitAttributes")
+            .Where(a => Int(a, "is_display") == 1)
+            .GroupBy(a => Str(a, "root_unit_id"))
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.OrderBy(a => Int(a, "order"))
+                .Select(a => _data.Text($"Tbl_AttributeName_{Int(a, "attribute_id")}"))
+                .Where(t => t.Length > 0)
+                .Distinct()
+                .ToList());
+        var skins = _data.Rows("GameUnit", "UnitSkins").Select(s => Str(s, "root_unit_id")).ToHashSet(StringComparer.Ordinal);
+        var animated = _data.Rows("GameUnit", "UnitScenes")
+            .Where(s => Str(s, "spine_script_file").Length > 0)
+            .Select(s => Str(s, "root_unit_id"))
+            .ToHashSet(StringComparer.Ordinal);
 
         return _data.Rows("GameUnit", "Units")
             .GroupBy(u => Str(u, "root_unit_id"))
@@ -344,6 +384,21 @@ public sealed partial class ArchiveViews
 
                 contents.TryGetValue(g.Key, out var content);
                 var hasContent = content.ValueKind == JsonValueKind.Object;
+                var title = _data.Text(Str(root, "w2_name"));
+                var themes = Themes.Where(t => t.Pattern.IsMatch(title)).Select(t => t.Name).ToList();
+                if (Int(root, "version_flg") == 999)
+                {
+                    themes.Add("Collab");
+                }
+
+                var released = hasContent ? Date(Str(content, "release_at")) : null;
+                var availability = !hasContent ? "Unknown" : Int(content, "limited_flg") switch
+                {
+                    0 => "Standard",
+                    1 => "Limited",
+                    2 => "Event",
+                    _ => "Unknown",
+                };
 
                 return new UnitSummary(
                     g.Key,
@@ -356,8 +411,15 @@ public sealed partial class ArchiveViews
                     Int(top, "rarity"),
                     RarityName(Int(top, "rarity")),
                     _images.FirstExisting($"Image/Chr/S/{graphic}_s.png", $"Image/Chr/M/{graphic}_m.png"),
-                    hasContent ? Date(Str(content, "release_at")) : null,
-                    hasContent && Int(content, "limited_flg") == 1);
+                    released,
+                    hasContent && Int(content, "limited_flg") == 1,
+                    _images.FirstExisting($"Image/Chr/L/{graphic}_l_1.png", $"Image/Chr/L/{graphic}_l_2.png", $"Image/Chr/M/{graphic}_m.png"),
+                    traits.GetValueOrDefault(g.Key, []),
+                    availability,
+                    themes,
+                    released is { Length: >= 4 } && int.TryParse(released[..4], out var year) ? year : null,
+                    skins.Contains(g.Key),
+                    animated.Contains(g.Key));
             })
             .OrderBy(u => u.Id, StringComparer.Ordinal)
             .ToList();

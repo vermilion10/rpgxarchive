@@ -29,6 +29,7 @@ public static class ViewerServer
         var images = new ImageIndex(catalog);
         var views = new ArchiveViews(workspace, data, images, store);
         var stage = new StageService(catalog, store, log);
+        var thumbnails = new Thumbnails(store);
         var scriptsRoot = Path.Combine(ScenarioScripts.ScriptsRoot(workspace), "scenario");
 
         var builder = WebApplication.CreateSlimBuilder();
@@ -175,6 +176,17 @@ public static class ViewerServer
             return Results.BadRequest();
         });
 
+        app.MapGet("/thumb/{**path}", async (string path, HttpContext context) =>
+        {
+            if (!catalog.Find(path).Any(a => a.Type is "Texture2D" or "Sprite"))
+            {
+                return Results.NotFound();
+            }
+
+            var png = await thumbnails.PortraitAsync(path, context.RequestAborted);
+            return png is null ? Results.NotFound() : CachedFile(context, png, "image/png", revalidate: true);
+        });
+
         app.MapGet("/api/spine", () => stage.SpineNames());
         app.MapGet("/api/spine/{name}", async (string name, HttpContext context) =>
             await stage.SpineAsync(name, context.RequestAborted) is { } scene ? Results.Ok(scene) : Results.NotFound());
@@ -192,9 +204,26 @@ public static class ViewerServer
         });
 
         log($"Viewer at http://localhost:{options.Port}/{(store.Offline ? " (offline: only files already mirrored)" : "")}");
+        if (options.Lan)
+        {
+            foreach (var address in LanAddresses())
+            {
+                log($"  on your network: http://{address}:{options.Port}/");
+            }
+        }
+
         await app.StartAsync(cancellationToken);
         await app.WaitForShutdownAsync(cancellationToken);
     }
+
+    private static IEnumerable<string> LanAddresses() =>
+        System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
+                        n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Where(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            .Select(a => a.Address.ToString())
+            .Distinct();
 
     private static IResult CachedFile(HttpContext context, string path, string contentType, bool revalidate = false)
     {

@@ -62,31 +62,87 @@ function progressiveGrid(entries, render, className = 'grid') {
 }
 
 function filterBar(saved, controls, onChange) {
-  const bar = h('div', { class: 'toolbar' });
-  for (const control of controls) {
+  return controls.map(control => {
     let input;
     if (control.options) {
-      input = h('select', {},
+      input = h('select', { 'aria-label': control.label },
         h('option', { value: '' }, control.label),
         control.options.map(o => h('option', { value: o.value, selected: String(saved[control.key] ?? '') === String(o.value) }, o.label)));
       input.addEventListener('change', () => { saved[control.key] = input.value; onChange(); });
     } else {
-      input = h('input', { type: 'search', placeholder: control.label, value: saved[control.key] || '' });
+      input = h('input', { type: 'search', placeholder: control.label, 'aria-label': control.label, value: saved[control.key] || '' });
       input.addEventListener('input', debounce(() => { saved[control.key] = input.value; onChange(); }));
     }
-    bar.append(input);
-  }
-  return bar;
+    return input;
+  });
+}
+
+function pageHead(title, subtitle, ...controls) {
+  return h('div', { class: 'page-head' },
+    h('div', {}, h('h1', {}, title), subtitle),
+    controls.flat().length ? h('div', { class: 'controls' }, controls) : null);
+}
+
+function backLink(href, label) {
+  return h('a', { class: 'back', href }, '← ', label);
+}
+
+function badge(text, className = '') {
+  return h('span', { class: `badge ${className}`.trim() }, text);
+}
+
+function toggleFilters(groups, saved, base, onChange) {
+  saved.selected ??= {};
+  const matches = (entry, group) => {
+    const chosen = saved.selected[group.key];
+    return !chosen?.size || group.values(entry).some(v => chosen.has(v));
+  };
+  const container = h('div', { class: 'filters' });
+  const toggle = h('button', { class: 'filters-toggle', 'aria-expanded': 'false' });
+  const clear = h('button', { class: 'ghost sm' }, 'Clear');
+  clear.addEventListener('click', () => { saved.selected = {}; onChange(); });
+  toggle.addEventListener('click', () => {
+    saved.filtersOpen = !saved.filtersOpen;
+    container.classList.toggle('collapsed', !saved.filtersOpen);
+    toggle.setAttribute('aria-expanded', String(!!saved.filtersOpen));
+  });
+  container.classList.toggle('collapsed', !saved.filtersOpen);
+
+  const apply = entries => entries.filter(e => groups.every(g => matches(e, g)));
+  const draw = entries => {
+    const active = Object.values(saved.selected).reduce((n, set) => n + set.size, 0);
+    toggle.textContent = active ? `Filters · ${active}` : 'Filters';
+    container.replaceChildren(...groups.map(group => {
+      const others = entries.filter(e => groups.every(g => g === group || matches(e, g)));
+      const counts = new Map();
+      for (const e of others) for (const v of group.values(e)) counts.set(v, (counts.get(v) || 0) + 1);
+      for (const v of saved.selected[group.key] ?? []) if (!counts.has(v)) counts.set(v, 0);
+      const options = [...counts.keys()].sort(group.order ?? ((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b)));
+      if (options.length < 2 && !saved.selected[group.key]?.size) return null;
+      return h('div', { class: 'filter', role: 'group', 'aria-label': group.label },
+        h('span', { class: 'filter-label' }, group.label),
+        options.map(value => {
+          const on = !!saved.selected[group.key]?.has(value);
+          const button = h('button', { 'aria-pressed': String(on) }, value, h('span', { class: 'count' }, counts.get(value)));
+          button.addEventListener('click', () => {
+            const set = saved.selected[group.key] ??= new Set();
+            if (on) set.delete(value); else set.add(value);
+            onChange();
+          });
+          return button;
+        }));
+    }).filter(Boolean), active ? clear : '');
+  };
+  return { container, toggle, apply, draw };
 }
 
 async function home() {
   const s = await api('/api/summary');
   const stat = (label, value, href) => h('a', { class: 'stat', href }, h('b', {}, value.toLocaleString()), h('span', { class: 'muted' }, label));
   return h('div', {},
-    h('h1', {}, 'RPGX Archive'),
-    h('p', { class: 'muted' },
+    pageHead('RPGX Archive', h('p', {},
       `${s.assets.toLocaleString()} assets in ${s.bundles.toLocaleString()} bundles (${(s.size / 2 ** 30).toFixed(2)} GiB). `,
-      s.offline ? 'Offline: only mirrored files are available.' : 'Files are fetched and cached the first time they are opened.'),
+      s.offline ? 'Offline: only mirrored files are available.' : 'Files are fetched and cached the first time they are opened.')),
     h('div', { class: 'stats' },
       stat('Units', s.units, '#/units'),
       stat('Arena cards', s.cards, '#/cards'),
@@ -96,70 +152,108 @@ async function home() {
     s.tablesUpdated ? h('p', { class: 'muted small' }, `Game data exported ${new Date(s.tablesUpdated).toLocaleString()}`) : null);
 }
 
+const UNIT_FILTERS = [
+  { key: 'rarity', label: 'Rarity', values: u => [u.rarityName], order: (a, b) => RARITY_ORDER.indexOf(a) - RARITY_ORDER.indexOf(b) },
+  { key: 'element', label: 'Element', values: u => [u.elementName] },
+  { key: 'trait', label: 'Trait', values: u => u.traits.length ? u.traits : ['None'] },
+  { key: 'availability', label: 'Availability', values: u => [u.availability] },
+  { key: 'theme', label: 'Theme', values: u => u.themes.length ? u.themes : ['None'] },
+  { key: 'year', label: 'Released', values: u => [u.year ? String(u.year) : 'Unknown'], order: (a, b) => b.localeCompare(a) },
+  { key: 'extra', label: 'Extras', values: u => [u.hasSkin && 'Live2D skin', u.hasAnimatedScene && 'Animated scene'].filter(Boolean) },
+];
+const RARITY_ORDER = ['LR', 'UR', 'SR', 'HR', 'R', 'N'];
+
+const thumbUrl = path => '/thumb/' + path.split('/').map(encodeURIComponent).join('/');
+
+function unitCard(u) {
+  const source = u.portrait ? thumbUrl(u.portrait) : u.icon ? assetUrl(u.icon) : null;
+  const picture = source ? h('img', { loading: 'lazy', decoding: 'async', alt: '', src: source }) : null;
+  if (u.portrait && u.icon) picture.onerror = () => { picture.onerror = null; picture.src = assetUrl(u.icon); };
+  return h('a', { class: 'card', href: `#/units/${u.id}` },
+    h('div', { class: 'card-art' }, picture, h('span', { class: `bar r-${u.rarityName}` })),
+    h('div', { class: 'card-body' },
+      h('span', { class: 'name', title: u.name }, u.name),
+      h('span', { class: 'sub', title: u.title }, u.title || '\u00a0'),
+      h('span', { class: 'badges' }, badge(u.rarityName, `rarity-${u.rarityName}`), badge(u.elementName, 'outline'),
+        u.availability === 'Limited' ? badge('Limited', 'outline') : null)));
+}
+
 async function units() {
-  const [list, summary] = await Promise.all([api('/api/units'), api('/api/summary')]);
+  const list = await api('/api/units');
   const saved = state.units;
   const results = h('div');
+  const count = h('p');
+  let filters;
   const render = () => {
-    const entries = list.filter(u =>
-      matchesQuery(saved.q, u.name, u.nameEn, u.title, u.id) &&
-      (!saved.element || String(u.element) === saved.element) &&
-      (!saved.rarity || String(u.rarity) === saved.rarity));
+    const base = list.filter(u => matchesQuery(saved.q, u.name, u.nameEn, u.title, u.id, ...u.traits, ...u.themes));
+    const entries = filters.apply(base);
     if (saved.sort === 'released') entries.sort((a, b) => (b.released || '').localeCompare(a.released || ''));
-    results.replaceChildren(progressiveGrid(entries, u =>
-      h('a', { class: 'tile', href: `#/units/${u.id}` },
-        img(u.icon, { class: 'thumb' }),
-        h('span', { class: 'name', title: u.name }, u.name),
-        u.title ? h('p', {}, u.title) : null,
-        h('span', { class: 'meta' }, h('span', { class: 'pill rarity' }, u.rarityName), h('span', { class: 'pill' }, u.elementName),
-          u.limited ? h('span', { class: 'pill' }, 'Limited') : null))));
+    if (saved.sort === 'rarity') entries.sort((a, b) => b.rarity - a.rarity || (b.released || '').localeCompare(a.released || ''));
+    count.textContent = `${entries.length} of ${list.length} units`;
+    filters.draw(base);
+    results.replaceChildren(progressiveGrid(entries, unitCard));
   };
+  filters = toggleFilters(UNIT_FILTERS, saved, list, render);
   render();
   return h('div', {},
-    h('h1', {}, 'Units'),
-    filterBar(saved, [
-      { key: 'q', label: 'Search name, title or id' },
-      { key: 'element', label: 'All elements', options: summary.elements.map(e => ({ value: e.id, label: e.name })) },
-      { key: 'rarity', label: 'All rarities', options: summary.rarities.map(r => ({ value: r.id, label: r.name })) },
-      { key: 'sort', label: 'Sort by id', options: [{ value: 'released', label: 'Newest first' }] },
-    ], render),
+    pageHead('Units', count,
+      filterBar(saved, [
+        { key: 'q', label: 'Search name, title, trait or id' },
+        { key: 'sort', label: 'Sort by id', options: [{ value: 'released', label: 'Newest first' }, { value: 'rarity', label: 'Rarity' }] },
+      ], render),
+      filters.toggle),
+    filters.container,
     results);
+}
+
+function artLabel(i) {
+  const number = i.path.match(/_(\d+)\.png$/)?.[1];
+  return [i.folder, number, i.r18 ? 'R18' : null].filter(Boolean).join(' ');
 }
 
 function artViewer(images) {
   const main = images.filter(visibleR18);
-  if (!main.length) return h('div', { class: 'hero' }, h('div', { class: 'empty' }, 'No art'));
-  const picture = img(main[0].path);
-  picture.addEventListener('click', () => lightbox.open(picture.dataset.path || main[0].path));
+  const frame = h('div', { class: 'art-frame' });
+  if (!main.length) {
+    frame.append(h('div', { class: 'empty' }, 'No art'));
+    return h('section', { class: 'art-col' }, frame);
+  }
+  const picture = h('img', { alt: '', decoding: 'async', src: assetUrl(main[0].path) });
   picture.dataset.path = main[0].path;
-  const buttons = main.filter(i => ['XL', 'L', 'LDiff', 'M'].includes(i.folder)).map(i => {
-    const button = h('button', {}, `${i.folder}${i.r18 ? ' R18' : ''} ${i.path.match(/_(\d+)\.png$/)?.[1] ?? ''}`.trim());
+  picture.addEventListener('click', () => lightbox.open(picture.dataset.path));
+  frame.append(picture);
+  const choices = main.filter(i => ['XL', 'L', 'LDiff', 'M'].includes(i.folder));
+  const buttons = choices.map((i, index) => {
+    const button = h('button', { class: 'sm', 'aria-pressed': String(index === 0) }, artLabel(i));
     button.addEventListener('click', () => {
       picture.src = assetUrl(i.path);
       picture.dataset.path = i.path;
-      buttons.forEach(b => b.classList.toggle('active', b === button));
+      buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
     });
     return button;
   });
-  buttons[0]?.classList.add('active');
-  return h('div', { class: 'hero' }, picture, h('div', { class: 'switch' }, buttons));
+  return h('section', { class: 'art-col' }, frame, buttons.length > 1 ? h('div', { class: 'strip filter' }, buttons) : null);
 }
 
 function gallery(images) {
-  return h('div', { class: 'gallery' }, images.filter(visibleR18).map(i => {
-    const picture = img(i.path ?? i);
-    picture.addEventListener('click', () => lightbox.open(i.path ?? i));
-    return h('figure', {}, picture, h('figcaption', {}, (i.path ?? i).split('/').slice(-2).join('/')));
-  }));
+  const visible = images.filter(visibleR18);
+  return h('details', { class: 'section' },
+    h('summary', {}, 'All images ', h('span', { class: 'muted' }, visible.length)),
+    h('div', { class: 'gallery' }, visible.map(i => {
+      const path = i.path ?? i;
+      const picture = img(path);
+      picture.addEventListener('click', () => lightbox.open(path));
+      return h('figure', {}, picture, h('figcaption', {}, path.split('/').slice(-2).join('/')));
+    })));
 }
 
 function skillBlock(skill) {
   return h('div', { class: 'skill' },
     h('div', { class: 'head' },
       h('b', {}, skill.name),
-      skill.useSp ? h('span', { class: 'pill' }, `SP ${skill.useSp}`) : null,
-      skill.levels > 1 ? h('span', { class: 'pill' }, `Lv ${skill.levels}`) : null,
-      skill.cutIn ? h('span', { class: 'pill' }, 'Cut-in') : null),
+      skill.useSp ? badge(`SP ${skill.useSp}`) : null,
+      skill.levels > 1 ? badge(`Lv ${skill.levels}`, 'outline') : null,
+      skill.cutIn ? badge('Cut-in', 'outline') : null),
     h('div', { class: 'muted' }, skill.detail));
 }
 
@@ -171,14 +265,14 @@ function formPanel(form) {
       h('dt', {}, 'Max level'), h('dd', {}, form.levelMax),
       h('dt', {}, 'SP charge'), h('dd', {}, form.spCharge),
       h('dt', {}, 'Unit id'), h('dd', {}, form.id)),
-    h('table', {},
+    h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, ''), stats.map(([k]) => h('th', {}, k.toUpperCase())))),
       h('tbody', {},
         h('tr', {}, h('th', {}, 'Lv 1'), stats.map(([, v]) => h('td', { class: 'num' }, v[0]))),
-        h('tr', {}, h('th', {}, 'Max'), stats.map(([, v]) => h('td', { class: 'num' }, v[1]))))),
-    form.leaderSkill ? h('div', {}, h('h3', { style: 'margin-top:14px' }, 'Leader skill'),
+        h('tr', {}, h('th', {}, 'Max'), stats.map(([, v]) => h('td', { class: 'num' }, v[1])))))),
+    form.leaderSkill ? h('div', {}, h('h3', {}, 'Leader skill'),
       skillBlock({ name: form.leaderSkill.name, detail: form.leaderSkill.detail })) : null,
-    h('h3', { style: 'margin-top:14px' }, 'Skills'),
+    h('h3', {}, 'Skills'),
     h('div', { class: 'list' }, form.skills.map(skillBlock)));
 }
 
@@ -207,7 +301,7 @@ function voiceList(voices) {
     h('div', { class: 'row' },
       playButton(v.path),
       h('div', { class: 'body' },
-        h('div', { class: 'label' }, v.label, v.r18 ? ' ' : '', v.r18 ? h('span', { class: 'pill r18' }, 'R18') : null,
+        h('div', { class: 'label' }, v.label, v.r18 ? badge('R18', 'r18') : null,
           v.guess ? h('span', { class: 'muted small', title: 'Slot not listed in the voice table' }, ' · extra') : null),
         v.text ? h('div', {}, v.text) : null))));
 }
@@ -229,15 +323,27 @@ function sceneList(scenes) {
   }));
 }
 
+function section(title, body, open = true) {
+  return h('details', { class: 'section', open }, h('summary', {}, title), body);
+}
+
 async function unit(id) {
   const u = await api(`/api/units/${id}`);
+  const summary = (await api('/api/units')).find(x => x.id === u.id);
   return h('div', {},
-    h('p', {}, h('a', { href: '#/units' }, '← Units')),
+    backLink('#/units', 'Units'),
     h('div', { class: 'detail' },
       artViewer(u.images),
-      h('div', {},
-        h('h1', {}, u.title ? `${u.title} ` : '', u.name),
-        h('div', { class: 'meta' }, h('span', { class: 'pill' }, u.elementName), u.limited ? h('span', { class: 'pill' }, 'Limited') : null),
+      h('section', {},
+        h('div', { class: 'title-block' },
+          h('h1', {}, u.name),
+          u.title ? h('div', { class: 'kana' }, u.title) : null,
+          h('div', { class: 'badges' },
+            summary ? badge(summary.rarityName, `rarity-${summary.rarityName}`) : null,
+            badge(u.elementName),
+            u.availability && u.availability !== 'Unknown' ? badge(u.availability, 'outline') : null,
+            (u.traits || []).map(t => badge(t, 'outline')),
+            (u.themes || []).map(t => badge(t, 'outline')))),
         h('dl', { class: 'facts' },
           h('dt', {}, 'Voice'), h('dd', {}, u.voiceActor || '—'),
           h('dt', {}, 'Illustrator'), h('dd', {}, u.illustrator || '—'),
@@ -245,38 +351,38 @@ async function unit(id) {
           h('dt', {}, 'Id'), h('dd', {}, u.id)),
         u.profile ? h('div', { class: 'prose' }, u.profile) : null,
         h('h2', {}, 'Forms'),
-        tabs(u.forms.map((f, i) => [`${f.rarityName}${i ? ` +${f.evolution}` : ''}`, () => formPanel(f)])),
-        h('h2', {}, 'Voices'),
-        voiceList(u.voices),
-        h('h2', {}, 'Scenes'),
-        sceneList(u.scenes),
-        h('h2', {}, 'Images'),
-        gallery(u.images))));
+        tabs(u.forms.map((f, i) => [`${f.rarityName}${i ? ` +${f.evolution}` : ''}`, () => formPanel(f)])))),
+    u.versions?.length ? section(h('span', {}, 'Other versions ', h('span', { class: 'muted' }, u.versions.length)),
+      h('div', { class: 'grid' }, u.versions.map(unitCard))) : null,
+    section(h('span', {}, 'Scenes ', h('span', { class: 'muted' }, u.scenes.length)), sceneList(u.scenes)),
+    section(h('span', {}, 'Voices ', h('span', { class: 'muted' }, u.voices.filter(visibleR18).length)), voiceList(u.voices), false),
+    gallery(u.images));
 }
 
 async function cards() {
   const list = await api('/api/cards');
   const saved = state.cards;
   const results = h('div');
+  const count = h('p');
   const render = () => {
     const entries = list.filter(c => matchesQuery(saved.q, c.name, c.title, c.id, c.illustrator, c.voiceActor) &&
       (!saved.rarity || String(c.rarity) === saved.rarity));
+    count.textContent = settings.r18 ? `${entries.length} of ${list.length} cards` : 'Arena card art is R18; turn on R18 to see it.';
     results.replaceChildren(progressiveGrid(entries, c =>
-      h('a', { class: 'tile', href: `#/cards/${c.id}` },
-        settings.r18 ? img(c.icon, { class: 'thumb portrait' }) : h('div', { class: 'thumb portrait' }),
-        h('span', { class: 'name', title: c.name }, c.name),
-        c.title ? h('p', {}, c.title) : null,
-        h('span', { class: 'meta' }, h('span', { class: 'pill rarity' }, c.rarityName), h('span', { class: 'pill' }, c.id)))));
+      h('a', { class: 'card', href: `#/cards/${c.id}` },
+        h('div', { class: 'card-art' }, settings.r18 ? img(c.icon) : null, h('span', { class: `bar r-${c.rarityName}` })),
+        h('div', { class: 'card-body' },
+          h('span', { class: 'name', title: c.name }, c.name),
+          h('span', { class: 'sub', title: c.title }, c.title || '\u00a0'),
+          h('span', { class: 'badges' }, badge(c.rarityName, `rarity-${c.rarityName}`), badge(c.id, 'outline'))))));
   };
   render();
   const rarities = [...new Set(list.map(c => c.rarity))].sort().map(r => ({ value: r, label: list.find(c => c.rarity === r).rarityName }));
   return h('div', {},
-    h('h1', {}, 'Arena cards'),
-    settings.r18 ? null : h('p', { class: 'muted' }, 'Arena card art is R18; turn on R18 to see it.'),
-    filterBar(saved, [
+    pageHead('Arena cards', count, filterBar(saved, [
       { key: 'q', label: 'Search name, illustrator, voice' },
       { key: 'rarity', label: 'All rarities', options: rarities },
-    ], render),
+    ], render)),
     results);
 }
 
@@ -284,13 +390,15 @@ async function card(id) {
   const c = await api(`/api/cards/${id}`);
   const images = c.images.map(p => ({ path: p, folder: p.split('/').at(-2), r18: true }));
   return h('div', {},
-    h('p', {}, h('a', { href: '#/cards' }, '← Arena cards')),
+    backLink('#/cards', 'Arena cards'),
     h('div', { class: 'detail' },
       artViewer(images),
-      h('div', {},
-        h('h1', {}, c.title ? `${c.title} ` : '', c.name),
+      h('section', {},
+        h('div', { class: 'title-block' },
+          h('h1', {}, c.name),
+          c.title ? h('div', { class: 'kana' }, c.title) : null,
+          h('div', { class: 'badges' }, badge(c.rarityName, `rarity-${c.rarityName}`))),
         h('dl', { class: 'facts' },
-          h('dt', {}, 'Rarity'), h('dd', {}, c.rarityName),
           h('dt', {}, 'Voice'), h('dd', {}, c.voiceActor || '—'),
           h('dt', {}, 'Illustrator'), h('dd', {}, c.illustrator || '—'),
           h('dt', {}, 'Union'), h('dd', {}, c.union),
@@ -298,9 +406,8 @@ async function card(id) {
         h('h2', {}, 'Scenes'),
         settings.r18 ? sceneList(c.scenes) : h('p', { class: 'muted' }, 'Hidden while R18 is off.'),
         c.schedules.length ? h('div', {}, h('h2', {}, 'Sale periods'),
-          h('table', {}, h('tbody', {}, c.schedules.map(s => h('tr', {}, h('td', {}, s.start), h('td', {}, s.end)))))) : null,
-        h('h2', {}, 'Images'),
-        gallery(images))));
+          h('table', {}, h('tbody', {}, c.schedules.map(s => h('tr', {}, h('td', {}, s.start), h('td', {}, s.end)))))) : null)),
+    gallery(images));
 }
 
 async function stories() {
@@ -328,12 +435,11 @@ async function stories() {
   };
   render();
   return h('div', {},
-    h('h1', {}, 'Stories'),
-    filterBar(saved, [
-      { key: 'type', label: 'Type', options: types.map(([value, label]) => ({ value, label })) },
+    pageHead('Stories', h('p', {}, `${list.length} story arcs`), filterBar(saved, [
       { key: 'q', label: 'Search titles' },
+      { key: 'type', label: 'Type', options: types.map(([value, label]) => ({ value, label })) },
       { key: 'order', label: 'Newest first', options: [{ value: 'asc', label: 'Oldest first' }] },
-    ], render),
+    ], render)),
     results);
 }
 
@@ -370,9 +476,8 @@ async function story(name) {
   stop.addEventListener('click', () => { autoplay = false; player.stop(); });
 
   return h('div', {},
-    h('p', {}, h('a', { href: 'javascript:history.back()' }, '← Back')),
-    h('h1', {}, name),
-    script.notes.length ? h('p', { class: 'muted' }, script.notes.join(' / ')) : null,
+    backLink('javascript:history.back()', 'Back'),
+    pageHead(name, script.notes.length ? h('p', {}, script.notes.join(' / ')) : null),
     h('div', { class: 'toolbar' },
       hideVoices ? null : h('a', { class: 'button primary', href: `#/play/${encodeURIComponent(name)}` }, 'Play scene'),
       h('span', { class: 'muted' }, `${script.messages.length} lines, ${voiced} voiced`),
@@ -390,42 +495,44 @@ async function play(name) {
   activePlayer = stage;
   requestAnimationFrame(() => { if (activePlayer === stage) stage.start(); });
   return h('div', {},
-    h('p', {},
-      h('a', { href: `#/story/${encodeURIComponent(name)}` }, '← Transcript'),
-      h('span', { class: 'muted small' }, `  ${name}${script.notes.length ? ' · ' + script.notes.join(' / ') : ''}`)),
+    h('div', { class: 'toolbar' },
+      backLink(`#/story/${encodeURIComponent(name)}`, 'Transcript'),
+      h('span', { class: 'muted small', style: 'margin-bottom:14px' }, `${name}${script.notes.length ? ' · ' + script.notes.join(' / ') : ''}`)),
     stage.element,
-    h('p', { class: 'muted small' }, 'Click the stage or press → / Space for the next line, ← to go back, A for auto, R to replay the voice, F for fullscreen.'));
+    h('p', { class: 'muted small' }, 'Click the stage or press → / Space for the next line, ← to go back, A for auto, R to replay the voice, H to hide the text, F for fullscreen.'));
 }
 
 async function runes() {
   const list = await api('/api/runes');
   const saved = state.runes;
   const results = h('div');
+  const count = h('p');
   const render = () => {
     const entries = list.filter(r => matchesQuery(saved.q, r.name, r.description, r.setEffect, r.id) &&
       (!saved.rarity || String(r.rarity) === saved.rarity) &&
       (!saved.type || String(r.type) === saved.type));
+    count.textContent = `${entries.length} of ${list.length} runes`;
     results.replaceChildren(progressiveGrid(entries, r => {
-      const picture = img(r.image || r.icon, { class: 'thumb' });
+      const picture = img(r.image || r.icon, { class: r.image ? 'zoom' : '' });
       if (r.image) picture.addEventListener('click', () => lightbox.open(r.image));
-      return h('div', { class: 'tile' },
+      return h('div', { class: 'item' },
         picture,
-        h('span', { class: 'name', title: r.name }, r.name),
-        h('span', { class: 'meta' }, h('span', { class: 'pill rarity' }, r.rarityName), h('span', { class: 'pill' }, `Slot ${r.type}`)),
-        r.setEffect ? h('p', {}, `${r.setCount ? r.setCount + '-set: ' : ''}${r.setEffect}`) : null,
-        r.description ? h('p', {}, r.description) : null);
+        h('div', { class: 'body' },
+          h('span', { class: 'name' }, r.name),
+          h('span', { class: 'badges' }, badge(r.rarityName, `rarity-${r.rarityName}`), badge(`Slot ${r.type}`, 'outline')),
+          r.setEffect ? h('p', {}, `${r.setCount ? r.setCount + '-set: ' : ''}${r.setEffect}`) : null,
+          r.description ? h('p', {}, r.description) : null));
     }, 'grid wide'));
   };
   render();
   const rarities = [...new Set(list.map(r => r.rarity))].sort().map(v => ({ value: v, label: list.find(r => r.rarity === v).rarityName }));
   const kinds = [...new Set(list.map(r => r.type))].sort((a, b) => a - b).map(v => ({ value: v, label: `Slot ${v}` }));
   return h('div', {},
-    h('h1', {}, 'Runes'),
-    filterBar(saved, [
+    pageHead('Runes', count, filterBar(saved, [
       { key: 'q', label: 'Search name or effect' },
       { key: 'rarity', label: 'All rarities', options: rarities },
       { key: 'type', label: 'All slots', options: kinds },
-    ], render),
+    ], render)),
     results);
 }
 
@@ -433,24 +540,26 @@ async function items() {
   const list = await api('/api/items');
   const saved = state.items;
   const results = h('div');
+  const count = h('p');
   const render = () => {
     const entries = list.filter(i => matchesQuery(saved.q, i.name, i.reading, i.description, i.id) &&
       (!saved.type || i.type === saved.type));
+    count.textContent = `${entries.length} of ${list.length} items`;
     results.replaceChildren(progressiveGrid(entries, i =>
-      h('div', { class: 'tile', title: i.id },
-        img(i.icon, { class: 'thumb' }),
-        h('span', { class: 'name', title: i.name }, i.name),
-        h('span', { class: 'meta' }, h('span', { class: 'pill' }, i.type)),
-        i.description ? h('p', {}, i.description) : null), 'grid wide'));
+      h('div', { class: 'item', title: i.id },
+        img(i.icon),
+        h('div', { class: 'body' },
+          h('span', { class: 'name' }, i.name),
+          h('span', { class: 'badges' }, badge(i.type, 'outline')),
+          i.description ? h('p', {}, i.description) : null)), 'grid wide'));
   };
   render();
   const kinds = [...new Set(list.map(i => i.type))].sort().map(t => ({ value: t, label: t }));
   return h('div', {},
-    h('h1', {}, 'Items'),
-    filterBar(saved, [
+    pageHead('Items', count, filterBar(saved, [
       { key: 'q', label: 'Search name or description' },
       { key: 'type', label: 'All types', options: kinds },
-    ], render),
+    ], render)),
     results);
 }
 
@@ -469,26 +578,26 @@ async function browse() {
     prev.addEventListener('click', () => { saved.offset = Math.max(0, saved.offset - 200); load(); });
     next.addEventListener('click', () => { saved.offset += 200; load(); });
     results.replaceChildren(
-      h('table', {},
+      h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Path'), h('th', {}, 'Type'), h('th', {}, 'Category'), h('th', {}, 'Bundle'), h('th', {}, ''))),
         h('tbody', {}, items.map(i => {
           const isImage = i.type === 'Texture2D' || i.type === 'Sprite';
           const isText = i.type === 'TextAsset';
           return h('tr', {},
-            h('td', {}, i.path, i.r18 ? ' ' : '', i.r18 ? h('span', { class: 'pill r18' }, 'R18') : null),
+            h('td', { style: 'overflow-wrap:anywhere' }, i.path, i.r18 ? ' ' : '', i.r18 ? badge('R18', 'r18') : null),
             h('td', {}, i.type),
             h('td', {}, i.category),
             h('td', { class: 'num muted small' }, `${(i.size / 1024).toFixed(0)} KiB${i.local ? ' · mirrored' : ''}`),
             h('td', {}, isImage ? h('a', { href: '#', onclick: e => { e.preventDefault(); lightbox.open(i.path); } }, 'View')
               : isText ? h('a', { href: assetUrl(i.path), target: '_blank' }, 'Open') : ''));
-        }))),
+        })))),
       h('div', { class: 'pager' }, prev, next, h('span', { class: 'muted small' },
         `${saved.offset + 1}–${Math.min(saved.offset + 200, page.total)} of ${page.total.toLocaleString()}`)));
   };
-  const input = h('input', { type: 'search', placeholder: 'Search asset paths (space-separated terms)', value: saved.q, style: 'min-width:420px' });
+  const input = h('input', { type: 'search', placeholder: 'Search asset paths', 'aria-label': 'Search asset paths', value: saved.q });
   input.addEventListener('input', debounce(() => { saved.q = input.value; saved.offset = 0; load(); }, 300));
   load();
-  return h('div', {}, h('h1', {}, 'Browse'), h('div', { class: 'toolbar' }, input), results);
+  return h('div', {}, pageHead('Browse', h('p', {}, 'Every asset path in the catalog'), input), results);
 }
 
 document.getElementById('lightbox').addEventListener('click', () => lightbox.close());

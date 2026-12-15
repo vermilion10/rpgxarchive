@@ -13,17 +13,15 @@ namespace RpgxArchive.Cli;
 
 public static class Program
 {
-    private static readonly Option<string> DataOption = new("--data")
+    private static readonly Option<string?> DataOption = new("--data")
     {
-        Description = "Directory for catalogs, client metadata and exported tables",
-        DefaultValueFactory = _ => "data",
+        Description = "Directory for catalogs, client metadata and exported tables (default: dataDir from the config file, else data)",
         Recursive = true,
     };
 
-    private static readonly Option<string> OutputOption = new("--output")
+    private static readonly Option<string?> OutputOption = new("--output")
     {
-        Description = "Output directory; the raw mirror lives in <output>/raw",
-        DefaultValueFactory = _ => "output",
+        Description = "Output directory; the raw mirror lives in <output>/raw (default: outputDir from the config file, else output)",
         Recursive = true,
     };
 
@@ -69,6 +67,7 @@ public static class Program
         root.Subcommands.Add(BuildDownloadCommand());
         root.Subcommands.Add(BuildTablesCommand());
         root.Subcommands.Add(BuildServeCommand());
+        root.Subcommands.Add(BuildExtractCommand());
 
         try
         {
@@ -81,8 +80,13 @@ public static class Program
         }
     }
 
-    private static Workspace WorkspaceFrom(ParseResult parseResult) =>
-        new(parseResult.GetValue(DataOption)!, parseResult.GetValue(OutputOption)!);
+    private static Workspace WorkspaceFrom(ParseResult parseResult)
+    {
+        var (dataDir, outputDir) = Endpoints.LoadDirectories(parseResult.GetValue(ConfigOption)!);
+        return new Workspace(
+            parseResult.GetValue(DataOption) ?? dataDir ?? "data",
+            parseResult.GetValue(OutputOption) ?? outputDir ?? "output");
+    }
 
     private static Endpoints EndpointsFrom(ParseResult parseResult)
     {
@@ -199,6 +203,68 @@ public static class Program
             var options = new ViewerOptions(
                 WorkspaceFrom(parseResult), endpoints, parseResult.GetValue(portOption), parseResult.GetValue(lanOption));
             await ViewerServer.RunAsync(options, Console.WriteLine, cancellationToken);
+            return 0;
+        });
+
+        return command;
+    }
+
+    private static Command BuildExtractCommand()
+    {
+        var sectionsArgument = new Argument<string[]>("sections")
+        {
+            Description = "What to extract: " + string.Join(", ", Extractor.AllSections) + ", or all",
+            Arity = ArgumentArity.ZeroOrMore,
+        };
+        var matchOption = new Option<string[]>("--match")
+        {
+            Description = "Only entries whose id, name, title or script contains every given term",
+            AllowMultipleArgumentsPerToken = true,
+        };
+        var toOption = new Option<string?>("--to") { Description = "Destination folder (default: <output>/extract)" };
+        var r18Option = R18Option();
+        var voicesOption = new Option<bool>("--voices") { Description = "Also copy the voice files used by story episodes and unit or card scenes" };
+        var offlineOption = new Option<bool>("--offline") { Description = "Use only bundles already in the raw mirror" };
+        var concurrencyOption = new Option<int>("--concurrency")
+        {
+            Description = "Entries processed in parallel",
+            DefaultValueFactory = _ => 6,
+        };
+
+        var command = new Command("extract", "Write organised, ready-to-browse files: art, voices, transcripts, CGs, music and data");
+        command.Arguments.Add(sectionsArgument);
+        command.Options.Add(matchOption);
+        command.Options.Add(toOption);
+        command.Options.Add(r18Option);
+        command.Options.Add(voicesOption);
+        command.Options.Add(offlineOption);
+        command.Options.Add(concurrencyOption);
+
+        command.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var requested = parseResult.GetValue(sectionsArgument) ?? [];
+            var sections = requested.Length == 0 || requested.Any(s => s.Equals("all", StringComparison.OrdinalIgnoreCase))
+                ? Extractor.AllSections.ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : requested.Select(s => s.ToLowerInvariant()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unknown = sections.Except(Extractor.AllSections, StringComparer.OrdinalIgnoreCase).ToList();
+            if (unknown.Count > 0)
+            {
+                throw new ArgumentException($"Unknown section: {string.Join(", ", unknown)}. Choose from {string.Join(", ", Extractor.AllSections)} or all.");
+            }
+
+            var workspace = WorkspaceFrom(parseResult);
+            var options = new ExtractOptions(
+                workspace,
+                parseResult.GetValue(offlineOption) ? null : EndpointsFrom(parseResult),
+                parseResult.GetValue(toOption) ?? Path.Combine(workspace.OutputRoot, "extract"),
+                sections,
+                parseResult.GetValue(matchOption) ?? [],
+                parseResult.GetValue(r18Option),
+                parseResult.GetValue(voicesOption),
+                parseResult.GetValue(concurrencyOption));
+
+            using var extractor = new Extractor(options, Console.WriteLine);
+            await extractor.RunAsync(cancellationToken);
             return 0;
         });
 

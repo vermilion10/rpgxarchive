@@ -1,6 +1,7 @@
 const STAGE_WIDTH = 1280;
 const STAGE_HEIGHT = 720;
 const ACTOR_X = { LEFT: 320, CENTER: 640, RIGHT: 960 };
+const SPINE_PANEL = { x: -740, y: -576, width: 1480, height: 1152 };
 const COLORS = { white: '#fff', black: '#000' };
 const scriptLoads = {};
 
@@ -84,6 +85,37 @@ function applyCommand(state, command, effects) {
   }
 }
 
+function artFrame(skeleton) {
+  const measure = skip => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const vertices = [];
+    for (const slot of skeleton.drawOrder) {
+      const attachment = slot.attachment;
+      if (!attachment || skip(slot.data.name)) continue;
+      let count = 0;
+      if (attachment instanceof spine.RegionAttachment) {
+        count = 8;
+        vertices.length = count;
+        attachment.computeWorldVertices(slot.bone, vertices, 0, 2);
+      } else if (attachment instanceof spine.MeshAttachment) {
+        count = attachment.worldVerticesLength;
+        vertices.length = count;
+        attachment.computeWorldVertices(slot, 0, count, vertices, 0, 2);
+      }
+      for (let i = 0; i < count; i += 2) {
+        minX = Math.min(minX, vertices[i]);
+        maxX = Math.max(maxX, vertices[i]);
+        minY = Math.min(minY, vertices[i + 1]);
+        maxY = Math.max(maxY, vertices[i + 1]);
+      }
+    }
+    return maxX > minX ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY } : null;
+  };
+  const background = measure(name => !/(^|_)(bg|background)(_|$)/i.test(name));
+  const fitsPanel = background && background.width > 1200 && background.width < 1700 && background.height > 900 && background.height < 1300;
+  return fitsPanel ? background : { ...SPINE_PANEL };
+}
+
 class SpineLayer {
   constructor(container) {
     this.container = container;
@@ -165,7 +197,12 @@ class SpineLayer {
       if (wanted) state.setAnimation(0, wanted, true);
       state.apply(skeleton);
       skeleton.updateWorldTransform();
-      this.current = { skeleton, state };
+      skeleton.setToSetupPose();
+      skeleton.updateWorldTransform();
+      const frame = artFrame(skeleton);
+      state.apply(skeleton);
+      skeleton.updateWorldTransform();
+      this.current = { skeleton, state, frame };
       this.container.classList.add('shown');
     } catch (error) {
       console.error(error);
@@ -188,15 +225,15 @@ class SpineLayer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (!this.current) return;
-    const { skeleton, state } = this.current;
+    const { skeleton, state, frame } = this.current;
     state.update(delta);
     state.apply(skeleton);
     skeleton.updateWorldTransform();
     const camera = this.renderer.camera;
     camera.setViewport(width, height);
-    camera.position.x = 0;
-    camera.position.y = 0;
-    camera.zoom = Math.max(STAGE_WIDTH / width, STAGE_HEIGHT / height);
+    camera.position.x = frame.x + frame.width / 2;
+    camera.position.y = frame.y + frame.height / 2;
+    camera.zoom = Math.min(frame.width / width, frame.height / height);
     this.renderer.begin();
     this.renderer.drawSkeleton(skeleton, true);
     this.renderer.end();
@@ -225,7 +262,7 @@ class StagePlayer {
     this.text = h('div', { class: 'stage-text' });
     this.box = h('div', { class: 'stage-box' }, this.speaker, this.text);
     this.canvas = h('div', { class: 'stage-canvas' }, this.sceneLayer, this.spineLayer, this.actorLayer, this.box, this.flash);
-    this.frame = h('div', { class: 'stage', onclick: () => this.next() }, this.canvas);
+    this.frame = h('div', { class: 'stage', onclick: () => (this.uiHidden ? this.toggleUi() : this.next()) }, this.canvas);
     this.spine = new SpineLayer(this.spineLayer);
     this.actorEls = new Map();
 
@@ -251,18 +288,21 @@ class StagePlayer {
       h('button', { onclick: () => this.next(), title: 'Next line (→ or Space)' }, '▶'),
       this.autoButton,
       h('button', { onclick: () => this.replayVoice(), title: 'Replay voice (R)' }, 'Voice ↺'),
+      h('button', { onclick: () => this.toggleUi(), title: 'Hide or show the text box (H)' }, 'Hide text'),
       this.seek,
       this.counter,
       h('label', { class: 'muted small' }, 'Music ', volume),
       h('button', { onclick: () => this.fullscreen(), title: 'Fullscreen (F)' }, '⛶'));
 
     this.onKey = event => {
-      if (event.target.closest('input, select, textarea')) return;
+      if (event.target.closest?.('input, select, textarea')) return;
       if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'Enter') { event.preventDefault(); this.next(); }
       else if (event.key === 'ArrowLeft') { event.preventDefault(); this.jump(this.index - 1); }
       else if (event.key === 'a') this.toggleAuto();
       else if (event.key === 'r') this.replayVoice();
       else if (event.key === 'f') this.fullscreen();
+      else if (event.key === 'h') this.toggleUi();
+      else if (event.key === 'Escape' && this.uiHidden) this.toggleUi();
     };
     document.addEventListener('keydown', this.onKey);
     this.resizeObserver = new ResizeObserver(() => this.layout());
@@ -443,6 +483,11 @@ class StagePlayer {
     this.autoButton.classList.toggle('active', this.auto);
     if (this.auto) this.scheduleAuto();
     else clearTimeout(this.autoTimer);
+  }
+
+  toggleUi() {
+    this.uiHidden = !this.uiHidden;
+    this.element.classList.toggle('ui-hidden', this.uiHidden);
   }
 
   replayVoice() {

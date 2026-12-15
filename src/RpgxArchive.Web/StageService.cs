@@ -133,6 +133,15 @@ public sealed class StageService
             return await ComposedActorAsync(bundle, name, cancellationToken);
         }
 
+        if (string.Equals(kind, "ev", StringComparison.OrdinalIgnoreCase))
+        {
+            var composed = await ComposedEventAsync(bundle, name, cancellationToken);
+            if (composed is not null)
+            {
+                return composed;
+            }
+        }
+
         var target = SpritePath(bundle.Name, name);
         if (File.Exists(target))
         {
@@ -159,6 +168,37 @@ public sealed class StageService
                     return StageAssets.ExportSpritesPng(bundlePath, targets);
                 }, cancellationToken);
                 _log($"  cut {count} sprites from {bundle.Name}");
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        return File.Exists(target) ? target : null;
+    }
+
+    private async Task<string?> ComposedEventAsync(BundleEntry bundle, string name, CancellationToken cancellationToken)
+    {
+        var target = Path.Combine(_store.CacheRoot, "event", Safe(Path.GetFileNameWithoutExtension(bundle.Name)), Safe(name) + ".png");
+        if (File.Exists(target))
+        {
+            return target;
+        }
+
+        var bundlePath = await _store.EnsureBundleAsync(bundle, cancellationToken);
+        if (bundlePath is null)
+        {
+            return null;
+        }
+
+        var gate = _gates.GetOrAdd($"event:{bundle.Name}", _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!File.Exists(target))
+            {
+                await Task.Run(() => StageAssets.ComposeEventPng(bundlePath, name, target), cancellationToken);
             }
         }
         finally
@@ -274,6 +314,11 @@ public sealed class StageService
         var r18 = _catalog.Find(atlasPath).Any(a => _catalog.Bundles[a.Bundle].IsR18);
         return new SpineScene(name, atlasPath, skeletons, pages, r18);
     }
+
+    public IEnumerable<string> AudioNames(string kind) =>
+        _audio.Keys.Where(k => k.StartsWith(kind + "/", StringComparison.OrdinalIgnoreCase))
+            .Select(k => k[(kind.Length + 1)..])
+            .Order(StringComparer.OrdinalIgnoreCase);
 
     public IEnumerable<string> SpineNames() => _spineAtlases.Keys.Order(StringComparer.OrdinalIgnoreCase);
 

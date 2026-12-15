@@ -27,7 +27,7 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
-const assetUrl = path => '/asset/' + path.split('/').map(encodeURIComponent).join('/');
+const assetUrl = path => path ? '/asset/' + path.split('/').map(encodeURIComponent).join('/') : '';
 const voiceUrl = path => '/voice/' + path.split('/').map(encodeURIComponent).join('/');
 
 function img(path, attrs = {}) {

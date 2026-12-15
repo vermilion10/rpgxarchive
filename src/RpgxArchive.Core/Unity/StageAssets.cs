@@ -287,12 +287,177 @@ public static class StageAssets
         }
     }
 
-    private static void Blend(byte[] canvas, int size, byte[] pixels, int width, int height, int left, int top)
+    public static bool ComposeEventPng(string bundlePath, string name, string target)
+    {
+        var manager = new AssetsManager();
+        try
+        {
+            var bundle = manager.LoadBundleFile(bundlePath, true);
+            foreach (var assets in AssetsFiles(manager, bundle))
+            {
+                var sprites = new Dictionary<long, AssetTypeValueField>();
+                foreach (var info in assets.file.GetAssetsOfType(AssetClassID.Sprite))
+                {
+                    sprites[info.PathId] = manager.GetBaseField(assets, info);
+                }
+
+                if (sprites.Count == 0)
+                {
+                    continue;
+                }
+
+                var objectNames = new Dictionary<long, string>();
+                foreach (var info in assets.file.GetAssetsOfType(AssetClassID.GameObject))
+                {
+                    objectNames[info.PathId] = manager.GetBaseField(assets, info)["m_Name"].AsString;
+                }
+
+                var transforms = new Dictionary<long, (long GameObject, long Father, float X, float Y)>();
+                foreach (var info in assets.file.GetAssetsOfType(AssetClassID.Transform))
+                {
+                    var field = manager.GetBaseField(assets, info);
+                    var position = field["m_LocalPosition"];
+                    transforms[info.PathId] = (field["m_GameObject"]["m_PathID"].AsLong, field["m_Father"]["m_PathID"].AsLong,
+                        position["x"].AsFloat, position["y"].AsFloat);
+                }
+
+                var node = transforms
+                    .Where(t => string.Equals(objectNames.GetValueOrDefault(t.Value.GameObject), name, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(t => transforms.ContainsKey(t.Value.Father) && transforms.ContainsKey(transforms[t.Value.Father].Father) ? 1 : 0)
+                    .Select(t => (long?)t.Key)
+                    .FirstOrDefault();
+                if (node is null)
+                {
+                    continue;
+                }
+
+                var widgets = new Dictionary<long, (long Sprite, int Depth)>();
+                foreach (var info in assets.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
+                {
+                    AssetTypeValueField field;
+                    try
+                    {
+                        field = manager.GetBaseField(assets, info);
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    var spriteField = field["mSprite"];
+                    if (spriteField.IsDummy || !sprites.ContainsKey(spriteField["m_PathID"].AsLong))
+                    {
+                        continue;
+                    }
+
+                    widgets[field["m_GameObject"]["m_PathID"].AsLong] = (spriteField["m_PathID"].AsLong, field["mDepth"].AsInt);
+                }
+
+                var layers = new List<(long Sprite, int Depth, float X, float Y, int Order)>();
+                void Collect(long transformId, float x, float y)
+                {
+                    var current = transforms[transformId];
+                    if (widgets.TryGetValue(current.GameObject, out var widget))
+                    {
+                        layers.Add((widget.Sprite, widget.Depth, x, y, layers.Count));
+                    }
+
+                    foreach (var child in transforms.Where(t => t.Value.Father == transformId))
+                    {
+                        Collect(child.Key, x + child.Value.X, y + child.Value.Y);
+                    }
+                }
+
+                Collect(node.Value, 0, 0);
+                if (layers.Count == 0)
+                {
+                    return false;
+                }
+
+                var decoded = new Dictionary<long, (byte[] Pixels, int Width, int Height)?>();
+                var pieces = new List<(byte[] Pixels, int Width, int Height, float X, float Y)>();
+                foreach (var layer in layers.OrderBy(l => l.Depth).ThenBy(l => l.Order))
+                {
+                    var sprite = sprites[layer.Sprite];
+                    var renderData = sprite["m_RD"];
+                    if (renderData["texture"]["m_FileID"].AsInt != 0)
+                    {
+                        continue;
+                    }
+
+                    var pathId = renderData["texture"]["m_PathID"].AsLong;
+                    if (!decoded.TryGetValue(pathId, out var texture))
+                    {
+                        texture = DecodeTexture(manager, assets, pathId);
+                        decoded[pathId] = texture;
+                    }
+
+                    if (texture is null)
+                    {
+                        continue;
+                    }
+
+                    var rect = renderData["textureRect"];
+                    var pixels = Crop(texture.Value, rect["x"].AsFloat, rect["y"].AsFloat, rect["width"].AsFloat, rect["height"].AsFloat,
+                        out var width, out var height);
+                    if (pixels is not null)
+                    {
+                        pieces.Add((pixels, width, height, layer.X, layer.Y));
+                    }
+                }
+
+                if (pieces.Count == 0)
+                {
+                    return false;
+                }
+
+                var canvasWidth = pieces.Max(p => p.Width);
+                var canvasHeight = pieces.Max(p => p.Height);
+                var canvas = new byte[canvasWidth * canvasHeight * 4];
+                foreach (var piece in pieces)
+                {
+                    var left = (int)MathF.Round(canvasWidth / 2f + piece.X - piece.Width / 2f);
+                    var top = (int)MathF.Round(canvasHeight / 2f - piece.Y - piece.Height / 2f);
+                    Blend(canvas, canvasWidth, canvasHeight, piece.Pixels, piece.Width, piece.Height, left, top);
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var temporary = target + ".tmp";
+                bool written;
+                using (var output = File.Create(temporary))
+                {
+                    written = TextureOperations.WriteRawImage(canvas, canvasWidth, canvasHeight, output, ImageExportType.Png, 100);
+                }
+
+                if (written)
+                {
+                    File.Move(temporary, target, overwrite: true);
+                }
+                else
+                {
+                    File.Delete(temporary);
+                }
+
+                return written;
+            }
+
+            return false;
+        }
+        finally
+        {
+            manager.UnloadAll(true);
+        }
+    }
+
+    private static void Blend(byte[] canvas, int size, byte[] pixels, int width, int height, int left, int top) =>
+        Blend(canvas, size, size, pixels, width, height, left, top);
+
+    private static void Blend(byte[] canvas, int canvasWidth, int canvasHeight, byte[] pixels, int width, int height, int left, int top)
     {
         for (var row = 0; row < height; row++)
         {
             var y = top + row;
-            if (y < 0 || y >= size)
+            if (y < 0 || y >= canvasHeight)
             {
                 continue;
             }
@@ -300,13 +465,13 @@ public static class StageAssets
             for (var column = 0; column < width; column++)
             {
                 var x = left + column;
-                if (x < 0 || x >= size)
+                if (x < 0 || x >= canvasWidth)
                 {
                     continue;
                 }
 
                 var source = (row * width + column) * 4;
-                var destination = (y * size + x) * 4;
+                var destination = (y * canvasWidth + x) * 4;
                 var alpha = pixels[source + 3] / 255f;
                 if (alpha <= 0)
                 {

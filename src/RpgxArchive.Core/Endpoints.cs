@@ -29,6 +29,17 @@ public sealed record Endpoints(string GameRoot, string CdnRoot, string ServerTyp
         return Create(resolvedGameRoot, resolvedCdnRoot, Pick(serverType, config.ServerType) ?? DefaultServerType);
     }
 
+    public static (string? DataDir, string? OutputDir) LoadDirectories(string configPath)
+    {
+        if (!File.Exists(configPath))
+        {
+            return (null, null);
+        }
+
+        var config = JsonSerializer.Deserialize<EndpointsConfig>(File.ReadAllText(configPath)) ?? new EndpointsConfig();
+        return (Pick(config.DataDir, null), Pick(config.OutputDir, null));
+    }
+
     public Uri Referrer => new(new Uri(GameRoot).GetLeftPart(UriPartial.Authority) + "/");
 
     public string CatalogUrl(string name, string extension) =>
@@ -57,6 +68,12 @@ public sealed record Endpoints(string GameRoot, string CdnRoot, string ServerTyp
 
         [JsonPropertyName("serverType")]
         public string? ServerType { get; set; }
+
+        [JsonPropertyName("dataDir")]
+        public string? DataDir { get; set; }
+
+        [JsonPropertyName("outputDir")]
+        public string? OutputDir { get; set; }
     }
 }
 
