@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RpgxArchive.Core\RpgxArchive.Core.csproj" />
+    <ProjectReference Include="..\RpgxArchive.Web\RpgxArchive.Web.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -25,6 +25,7 @@ public sealed class DownloadIndex
     private readonly string _path;
     private readonly object _saveLock = new();
     private int _dirtyCount;
+    private int _savedCount;
 
     private DownloadIndex(string path, ConcurrentDictionary<string, IndexRecord> records)
     {
@@ -55,6 +56,8 @@ public sealed class DownloadIndex
         return new DownloadIndex(path, records);
     }
 
+    public bool HasUnsavedChanges => Volatile.Read(ref _dirtyCount) != Volatile.Read(ref _savedCount);
+
     public bool TryGet(string key, out IndexRecord record) => _records.TryGetValue(key, out record!);
 
     public void Record(string key, IndexRecord record)
@@ -82,6 +85,7 @@ public sealed class DownloadIndex
     {
         lock (_saveLock)
         {
+            var dirty = Volatile.Read(ref _dirtyCount);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
 
             var snapshot = new SortedDictionary<string, IndexRecord>(StringComparer.Ordinal);
@@ -97,6 +101,7 @@ public sealed class DownloadIndex
             }
 
             File.Move(temporary, _path, overwrite: true);
+            Volatile.Write(ref _savedCount, dirty);
         }
     }
 }

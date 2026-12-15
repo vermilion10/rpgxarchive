@@ -7,6 +7,7 @@ using RpgxArchive.Core.Http;
 using RpgxArchive.Core.Story;
 using RpgxArchive.Core.Tables;
 using RpgxArchive.Core.Voices;
+using RpgxArchive.Web;
 
 namespace RpgxArchive.Cli;
 
@@ -67,6 +68,7 @@ public static class Program
         root.Subcommands.Add(BuildListCommand());
         root.Subcommands.Add(BuildDownloadCommand());
         root.Subcommands.Add(BuildTablesCommand());
+        root.Subcommands.Add(BuildServeCommand());
 
         try
         {
@@ -170,6 +172,33 @@ public static class Program
             var workspace = WorkspaceFrom(parseResult);
             var catalog = AssetCatalog.Load(workspace.CatalogIndexPath);
             await ExportTablesAsync(workspace, EndpointsFrom(parseResult), catalog, cancellationToken);
+            return 0;
+        });
+
+        return command;
+    }
+
+    private static Command BuildServeCommand()
+    {
+        var portOption = new Option<int>("--port")
+        {
+            Description = "Port to listen on",
+            DefaultValueFactory = _ => 5190,
+        };
+        var offlineOption = new Option<bool>("--offline") { Description = "Serve only files already in the raw mirror" };
+        var lanOption = new Option<bool>("--lan") { Description = "Listen on every network interface instead of localhost only" };
+
+        var command = new Command("serve", "Start the local archive viewer");
+        command.Options.Add(portOption);
+        command.Options.Add(offlineOption);
+        command.Options.Add(lanOption);
+
+        command.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var endpoints = parseResult.GetValue(offlineOption) ? null : EndpointsFrom(parseResult);
+            var options = new ViewerOptions(
+                WorkspaceFrom(parseResult), endpoints, parseResult.GetValue(portOption), parseResult.GetValue(lanOption));
+            await ViewerServer.RunAsync(options, Console.WriteLine, cancellationToken);
             return 0;
         });
 

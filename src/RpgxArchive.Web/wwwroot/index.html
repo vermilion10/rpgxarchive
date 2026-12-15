@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RPGX Archive</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">RPGX Archive</a>
+    <nav id="nav">
+      <a href="#/units">Units</a>
+      <a href="#/cards">Arena cards</a>
+      <a href="#/stories">Stories</a>
+      <a href="#/runes">Runes</a>
+      <a href="#/items">Items</a>
+      <a href="#/browse">Browse</a>
+    </nav>
+    <label class="toggle" title="Show R18 art, scenes and voices">
+      <input type="checkbox" id="r18-toggle"> R18
+    </label>
+  </header>
+  <main id="app"></main>
+  <div id="lightbox" hidden><img alt=""><p class="caption"></p></div>
+  <script src="util.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

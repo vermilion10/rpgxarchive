@@ -437,3 +437,4 @@ FodyWeavers.xsd
 /data/
 /output/
 *.local.json
+.claude/
