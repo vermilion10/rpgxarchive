@@ -42,7 +42,7 @@ public static partial class ScriptParser
             if (line.StartsWith("//", StringComparison.Ordinal))
             {
                 var note = line[2..].Trim();
-                if (lineNumber <= 3 && note.Trim('=', '-', '＝', ' ').Length > 0)
+                if (lineNumber <= 3 && note.Any(char.IsLetterOrDigit))
                 {
                     notes.Add(note);
                 }

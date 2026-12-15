@@ -1,6 +1,7 @@
 const app = document.getElementById('app');
 const state = { units: {}, cards: {}, runes: {}, items: {}, stories: {} };
 const BATCH = 240;
+let activePlayer = null;
 
 const routes = [
   [/^#\/?$/, home],
@@ -10,6 +11,7 @@ const routes = [
   [/^#\/cards\/(.+)$/, card],
   [/^#\/stories$/, stories],
   [/^#\/story\/(.+)$/, story],
+  [/^#\/play\/(.+)$/, play],
   [/^#\/runes$/, runes],
   [/^#\/items$/, items],
   [/^#\/browse$/, browse],
@@ -17,6 +19,8 @@ const routes = [
 
 async function route() {
   player.stop();
+  activePlayer?.dispose();
+  activePlayer = null;
   const hash = location.hash || '#/';
   for (const link of document.querySelectorAll('#nav a')) {
     link.classList.toggle('active', hash.startsWith(link.getAttribute('href')));
@@ -370,10 +374,27 @@ async function story(name) {
     h('h1', {}, name),
     script.notes.length ? h('p', { class: 'muted' }, script.notes.join(' / ')) : null,
     h('div', { class: 'toolbar' },
+      hideVoices ? null : h('a', { class: 'button primary', href: `#/play/${encodeURIComponent(name)}` }, 'Play scene'),
       h('span', { class: 'muted' }, `${script.messages.length} lines, ${voiced} voiced`),
       voiced && !hideVoices ? [auto, stop] : null,
       hideVoices ? h('span', { class: 'muted' }, 'Voices hidden while R18 is off.') : null),
     list);
+}
+
+async function play(name) {
+  if (!settings.r18 && name.includes('_r18')) {
+    return h('p', { class: 'empty' }, 'This scene is R18. Turn on R18 to play it.');
+  }
+  const script = await api(`/api/scripts/${encodeURIComponent(name)}`);
+  const stage = new StagePlayer(script);
+  activePlayer = stage;
+  requestAnimationFrame(() => { if (activePlayer === stage) stage.start(); });
+  return h('div', {},
+    h('p', {},
+      h('a', { href: `#/story/${encodeURIComponent(name)}` }, '← Transcript'),
+      h('span', { class: 'muted small' }, `  ${name}${script.notes.length ? ' · ' + script.notes.join(' / ') : ''}`)),
+    stage.element,
+    h('p', { class: 'muted small' }, 'Click the stage or press → / Space for the next line, ← to go back, A for auto, R to replay the voice, F for fullscreen.'));
 }
 
 async function runes() {

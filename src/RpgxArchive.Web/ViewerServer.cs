@@ -28,6 +28,7 @@ public static class ViewerServer
         using var data = new GameData(workspace);
         var images = new ImageIndex(catalog);
         var views = new ArchiveViews(workspace, data, images, store);
+        var stage = new StageService(catalog, store, log);
         var scriptsRoot = Path.Combine(ScenarioScripts.ScriptsRoot(workspace), "scenario");
 
         var builder = WebApplication.CreateSlimBuilder();
@@ -157,14 +158,48 @@ public static class ViewerServer
             return file is null ? Results.NotFound() : CachedFile(context, file, "audio/ogg");
         });
 
+        app.MapGet("/stage/{kind}/{name}", async (string kind, string name, HttpContext context) =>
+        {
+            if (StageService.IsImageKind(kind))
+            {
+                var png = await stage.ImageAsync(kind, name, context.RequestAborted);
+                return png is null ? Results.NotFound() : CachedFile(context, png, "image/png", revalidate: true);
+            }
+
+            if (StageService.IsAudioKind(kind))
+            {
+                var audio = await stage.AudioAsync(kind, name, context.RequestAborted);
+                return audio is { } found ? CachedFile(context, found.Path, found.ContentType, revalidate: true) : Results.NotFound();
+            }
+
+            return Results.BadRequest();
+        });
+
+        app.MapGet("/api/spine", () => stage.SpineNames());
+        app.MapGet("/api/spine/{name}", async (string name, HttpContext context) =>
+            await stage.SpineAsync(name, context.RequestAborted) is { } scene ? Results.Ok(scene) : Results.NotFound());
+
+        app.MapGet("/raw/{**path}", async (string path, HttpContext context) =>
+        {
+            var asset = catalog.Find(path).FirstOrDefault(a => a.Type == "TextAsset");
+            if (asset is null)
+            {
+                return Results.NotFound();
+            }
+
+            var bytes = await store.TextAssetAsync(path, context.RequestAborted);
+            return bytes is null ? Results.NotFound() : Results.Bytes(bytes, "application/octet-stream");
+        });
+
         log($"Viewer at http://localhost:{options.Port}/{(store.Offline ? " (offline: only files already mirrored)" : "")}");
         await app.StartAsync(cancellationToken);
         await app.WaitForShutdownAsync(cancellationToken);
     }
 
-    private static IResult CachedFile(HttpContext context, string path, string contentType)
+    private static IResult CachedFile(HttpContext context, string path, string contentType, bool revalidate = false)
     {
-        context.Response.Headers.CacheControl = "public, max-age=86400";
-        return Results.File(Path.GetFullPath(path), contentType, enableRangeProcessing: true);
+        var fullPath = Path.GetFullPath(path);
+        context.Response.Headers.CacheControl = revalidate ? "no-cache" : "public, max-age=86400";
+        return Results.File(fullPath, contentType, lastModified: File.GetLastWriteTimeUtc(fullPath), enableRangeProcessing: true);
     }
 }
