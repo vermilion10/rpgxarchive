@@ -62,7 +62,7 @@ public sealed partial class ArchiveViews
     }
 
     public sealed record UnitSummary(
-        string Id, long CharacterId, string Name, string? NameEn, string Title, long Element, string ElementName,
+        string Id, long CharacterId, string Name, string? Romaji, string Title, long Element, string ElementName,
         long Rarity, string RarityName, string? Icon, string? Released, bool Limited,
         string? Portrait, IReadOnlyList<string> Traits, string Availability, IReadOnlyList<string> Themes,
         int? Year, bool HasSkin, bool HasAnimatedScene);
@@ -107,6 +107,12 @@ public sealed partial class ArchiveViews
     };
 
     public IReadOnlyList<UnitSummary> Units() => _units.Value;
+
+    private static string? RomajiName(string japanese, string? korean)
+    {
+        var romaji = Romaji.Name(japanese, korean);
+        return romaji.Length > 0 ? romaji : null;
+    }
 
     public (string Static, string Animated)? SceneVersions(string script) =>
         _sceneVersions.Value.TryGetValue(script, out var pair) ? pair : null;
@@ -176,7 +182,7 @@ public sealed partial class ArchiveViews
         {
             id = rootId,
             name = summary?.Name,
-            nameEn = summary?.NameEn,
+            romaji = summary?.Romaji,
             title = summary?.Title,
             characterId = summary?.CharacterId,
             element = summary?.Element,
@@ -428,7 +434,7 @@ public sealed partial class ArchiveViews
                     g.Key,
                     Int(root, "character_id"),
                     _data.Text(nameKey),
-                    _data.TextEn(nameKey),
+                    RomajiName(_data.Text(nameKey), _data.TextKo(nameKey)),
                     _data.Text(Str(root, "w2_name")),
                     Int(root, "element"),
                     ElementName(Int(root, "element")),

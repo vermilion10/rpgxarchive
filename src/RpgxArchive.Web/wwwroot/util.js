@@ -97,8 +97,22 @@ function debounce(fn, ms = 200) {
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
 }
 
+function foldRomaji(text) {
+  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/sh/g, 's').replace(/ch|j/g, 'z').replace(/tsu/g, 'tu').replace(/fu/g, 'hu').replace(/l/g, 'r').replace(/v/g, 'b')
+    .replace(/([a-z])\1+/g, '$1').replace(/ou/g, 'o');
+}
+
 function matchesQuery(query, ...fields) {
   if (!query) return true;
-  const haystack = fields.filter(Boolean).join(' ').toLowerCase();
-  return query.toLowerCase().split(/\s+/).filter(Boolean).every(t => haystack.includes(t));
+  const present = fields.filter(Boolean);
+  const haystack = present.join(' ').toLowerCase();
+  let folded = null;
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every(term => {
+    if (haystack.includes(term)) return true;
+    if (!/^[a-z0-9\-']+$/.test(term)) return false;
+    folded ??= present.map(foldRomaji).join(' ');
+    return folded.includes(foldRomaji(term));
+  });
 }

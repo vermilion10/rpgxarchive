@@ -9,7 +9,7 @@ public sealed partial class GameData : IDisposable
     private static readonly string[] TableNames = ["GameUnit", "GameEtc", "GameItem", "GameBTEvent", "GameClient"];
 
     private readonly Dictionary<string, JsonDocument> _tables = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string Jp, string En)> _strings = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Jp, string En, string Ko)> _strings = new(StringComparer.Ordinal);
 
     public GameData(Workspace workspace)
     {
@@ -33,7 +33,7 @@ public sealed partial class GameData : IDisposable
                 var id = Str(row, "ID");
                 if (id.Length > 0)
                 {
-                    _strings[id] = (Str(row, "Text_JPN"), Str(row, "Text_ENG"));
+                    _strings[id] = (Str(row, "Text_JPN"), Str(row, "Text_ENG"), Str(row, "Text_KOR"));
                 }
             }
         }
@@ -58,6 +58,11 @@ public sealed partial class GameData : IDisposable
     }
 
     public string Text(string? key) => Resolve(key, english: false, depth: 0);
+
+    public string? TextKo(string? key) =>
+        !string.IsNullOrEmpty(key) && _strings.TryGetValue(key, out var entry) && entry.Ko.Length > 0 && !entry.Ko.Contains("[&", StringComparison.Ordinal)
+            ? entry.Ko
+            : null;
 
     public string? TextEn(string? key)
     {

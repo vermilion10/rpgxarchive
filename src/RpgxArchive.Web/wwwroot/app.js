@@ -172,7 +172,7 @@ function unitCard(u) {
   return h('a', { class: 'card', href: `#/units/${u.id}` },
     h('div', { class: 'card-art' }, picture, h('span', { class: `bar r-${u.rarityName}` })),
     h('div', { class: 'card-body' },
-      h('span', { class: 'name', title: u.name }, u.name),
+      h('span', { class: 'name', title: u.romaji ? `${u.name} · ${u.romaji}` : u.name }, u.name),
       h('span', { class: 'sub', title: u.title }, u.title || '\u00a0'),
       h('span', { class: 'badges' }, badge(u.rarityName, `rarity-${u.rarityName}`), badge(u.elementName, 'outline'),
         u.availability === 'Limited' ? badge('Limited', 'outline') : null)));
@@ -185,7 +185,7 @@ async function units() {
   const count = h('p');
   let filters;
   const render = () => {
-    const base = list.filter(u => matchesQuery(saved.q, u.name, u.nameEn, u.title, u.id, ...u.traits, ...u.themes));
+    const base = list.filter(u => matchesQuery(saved.q, u.name, u.romaji, u.title, u.id, ...u.traits, ...u.themes));
     const entries = filters.apply(base);
     if (saved.sort === 'released') entries.sort((a, b) => (b.released || '').localeCompare(a.released || ''));
     if (saved.sort === 'rarity') entries.sort((a, b) => b.rarity - a.rarity || (b.released || '').localeCompare(a.released || ''));
@@ -198,7 +198,7 @@ async function units() {
   return h('div', {},
     pageHead('Units', count,
       filterBar(saved, [
-        { key: 'q', label: 'Search name, title, trait or id' },
+        { key: 'q', label: 'Search name (kana or romaji), title, trait' },
         { key: 'sort', label: 'Sort by id', options: [{ value: 'released', label: 'Newest first' }, { value: 'rarity', label: 'Rarity' }] },
       ], render),
       filters.toggle),
@@ -338,6 +338,7 @@ async function unit(id) {
       h('section', {},
         h('div', { class: 'title-block' },
           h('h1', {}, u.name),
+          u.romaji ? h('div', { class: 'kana', title: 'Romanized from the game text' }, u.romaji) : null,
           u.title ? h('div', { class: 'kana' }, u.title) : null,
           h('div', { class: 'badges' },
             summary ? badge(summary.rarityName, `rarity-${summary.rarityName}`) : null,

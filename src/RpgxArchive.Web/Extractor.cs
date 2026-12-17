@@ -116,7 +116,7 @@ public sealed class Extractor : IDisposable
     private List<Func<CancellationToken, Task>> Units()
     {
         var jobs = new List<Func<CancellationToken, Task>>();
-        foreach (var unit in _views.Units().Where(u => Matches(u.Id, u.Name, u.NameEn, u.Title)))
+        foreach (var unit in _views.Units().Where(u => Matches(u.Id, u.Name, u.Romaji, u.Title)))
         {
             jobs.Add(async token =>
             {
@@ -548,9 +548,9 @@ public sealed class Extractor : IDisposable
     {
         var text = new StringBuilder();
         text.AppendLine($"{Str(info, "title")} {Str(info, "name")}".Trim());
-        if (Str(info, "nameEn").Length > 0)
+        if (Str(info, "romaji").Length > 0)
         {
-            text.AppendLine(Str(info, "nameEn"));
+            text.AppendLine(Str(info, "romaji"));
         }
 
         text.AppendLine();
