@@ -229,8 +229,6 @@ public static class StageAssets
 
                 var decoded = new Dictionary<long, (byte[] Pixels, int Width, int Height)?>();
                 var canvas = new byte[canvasSize * canvasSize * 4];
-                var bottom = layers[0].Y - layers[0].Height / 2f;
-                var shift = -canvasSize / 2f - bottom;
                 foreach (var layer in layers)
                 {
                     var sprite = sprites[layer.Sprite];
@@ -255,7 +253,7 @@ public static class StageAssets
                     }
 
                     var left = (int)MathF.Round(canvasSize / 2f + layer.X - width / 2f);
-                    var top = (int)MathF.Round(canvasSize / 2f - (layer.Y + shift) - height / 2f);
+                    var top = (int)MathF.Round(canvasSize / 2f - layer.Y - height / 2f);
                     Blend(canvas, canvasSize, pixels, width, height, left, top);
                 }
 

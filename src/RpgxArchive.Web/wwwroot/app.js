@@ -316,10 +316,11 @@ function sceneList(scenes) {
       thumb,
       h('div', { class: 'body' },
         h('a', { href: `#/story/${s.script}` }, s.detail || s.script),
-        h('div', { class: 'muted small' },
-          s.script,
-          s.trust ? ` · trust ${s.trust}` : '',
-          s.spineScript ? ` · animated: ${s.spineScript}` : '')));
+        h('div', { class: 'muted small' }, s.script, s.trust ? ` · trust ${s.trust}` : ''),
+        h('div', { class: 'scene-actions' },
+          h('a', { class: 'button', href: `#/play/${encodeURIComponent(s.script)}` }, '▶ Play'),
+          s.spineScript && s.spineScript !== s.script
+            ? h('a', { class: 'button', href: `#/play/${encodeURIComponent(s.spineScript)}` }, '▶ Animated') : null)));
   }));
 }
 
@@ -479,25 +480,40 @@ async function story(name) {
     backLink('javascript:history.back()', 'Back'),
     pageHead(name, script.notes.length ? h('p', {}, script.notes.join(' / ')) : null),
     h('div', { class: 'toolbar' },
-      hideVoices ? null : h('a', { class: 'button primary', href: `#/play/${encodeURIComponent(name)}` }, 'Play scene'),
+      hideVoices ? null : h('a', { class: 'button primary', href: `#/play/${encodeURIComponent(script.staticVersion || name)}` }, 'Play scene'),
+      hideVoices || !script.animatedVersion ? null : h('a', { class: 'button', href: `#/play/${encodeURIComponent(script.animatedVersion)}` }, 'Play animated'),
       h('span', { class: 'muted' }, `${script.messages.length} lines, ${voiced} voiced`),
       voiced && !hideVoices ? [auto, stop] : null,
       hideVoices ? h('span', { class: 'muted' }, 'Voices hidden while R18 is off.') : null),
     list);
 }
 
-async function play(name) {
+async function play(target) {
+  const [name, query] = target.split('?');
+  const startAt = Number(new URLSearchParams(query || '').get('at')) || 0;
   if (!settings.r18 && name.includes('_r18')) {
     return h('p', { class: 'empty' }, 'This scene is R18. Turn on R18 to play it.');
   }
   const script = await api(`/api/scripts/${encodeURIComponent(name)}`);
   const stage = new StagePlayer(script);
   activePlayer = stage;
-  requestAnimationFrame(() => { if (activePlayer === stage) stage.start(); });
+  requestAnimationFrame(() => {
+    if (activePlayer !== stage) return;
+    stage.start();
+    if (startAt) stage.jump(startAt);
+  });
+  const animated = script.animatedVersion && name.toLowerCase() === script.animatedVersion.toLowerCase();
+  const switchTo = other => () => { location.hash = `#/play/${encodeURIComponent(other)}?at=${stage.index}`; };
+  const versionSwitch = script.animatedVersion && script.staticVersion
+    ? h('div', { class: 'version-switch', role: 'group', 'aria-label': 'Scene version' },
+      h('button', { 'aria-pressed': String(!animated), onclick: animated ? switchTo(script.staticVersion) : null }, 'Static CG'),
+      h('button', { 'aria-pressed': String(!!animated), onclick: animated ? null : switchTo(script.animatedVersion) }, 'Animated'))
+    : null;
   return h('div', {},
     h('div', { class: 'toolbar' },
       backLink(`#/story/${encodeURIComponent(name)}`, 'Transcript'),
-      h('span', { class: 'muted small', style: 'margin-bottom:14px' }, `${name}${script.notes.length ? ' · ' + script.notes.join(' / ') : ''}`)),
+      h('span', { class: 'muted small', style: 'margin-bottom:14px;flex:1;min-width:0' }, `${name}${script.notes.length ? ' · ' + script.notes.join(' / ') : ''}`),
+      versionSwitch ? h('div', { style: 'margin-bottom:14px' }, versionSwitch) : null),
     stage.element,
     h('p', { class: 'muted small' }, 'Click the stage or press → / Space for the next line, ← to go back, A for auto, R to replay the voice, H to hide the text, F for fullscreen.'));
 }

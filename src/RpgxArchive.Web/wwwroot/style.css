@@ -266,7 +266,7 @@ details.section > summary .muted { font-size: 13px; font-weight: 400; }
 .stage-spine.shown { opacity: 1; }
 .spine-canvas { width: 100%; height: 100%; display: block; }
 .stage-actor {
-  position: absolute; bottom: 0; width: 1024px; height: 1024px;
+  position: absolute; top: -152px; width: 1024px; height: 1024px;
   opacity: 0; transition: opacity 250ms ease, left 400ms ease;
 }
 .stage-actor.shown { opacity: 1; }
@@ -300,3 +300,9 @@ details.section > summary .muted { font-size: 13px; font-weight: 400; }
 table a { text-decoration: underline; text-underline-offset: 2px; }
 .filters > button { align-self: flex-start; }
 .strip.filter { flex-wrap: wrap; }
+
+.version-switch { display: inline-flex; gap: 2px; padding: 3px; background: var(--muted); border-radius: 10px; }
+.version-switch button { height: 26px; background: transparent; color: var(--muted-foreground); }
+.version-switch button[aria-pressed=true] { background: var(--background); color: var(--foreground); }
+.scene-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.scene-actions a.button { height: 28px; font-size: 12px; text-decoration: none; }

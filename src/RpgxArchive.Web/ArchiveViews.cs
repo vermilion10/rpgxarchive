@@ -31,6 +31,7 @@ public sealed partial class ArchiveViews
     private readonly ILookup<string, VoiceEntry> _unitVoices;
     private readonly Dictionary<string, string> _voiceLabels;
     private readonly Lazy<List<UnitSummary>> _units;
+    private readonly Lazy<Dictionary<string, (string Static, string Animated)>> _sceneVersions;
 
     public ArchiveViews(Workspace workspace, GameData data, ImageIndex images, AssetStore store)
     {
@@ -57,6 +58,7 @@ public sealed partial class ArchiveViews
         }
 
         _units = new Lazy<List<UnitSummary>>(BuildUnits);
+        _sceneVersions = new Lazy<Dictionary<string, (string Static, string Animated)>>(BuildSceneVersions);
     }
 
     public sealed record UnitSummary(
@@ -105,6 +107,28 @@ public sealed partial class ArchiveViews
     };
 
     public IReadOnlyList<UnitSummary> Units() => _units.Value;
+
+    public (string Static, string Animated)? SceneVersions(string script) =>
+        _sceneVersions.Value.TryGetValue(script, out var pair) ? pair : null;
+
+    private Dictionary<string, (string Static, string Animated)> BuildSceneVersions()
+    {
+        var pairs = new Dictionary<string, (string Static, string Animated)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var scene in _data.Rows("GameUnit", "UnitScenes"))
+        {
+            var script = Str(scene, "script_file");
+            var animated = Str(scene, "spine_script_file");
+            if (script.Length == 0 || animated.Length == 0 || string.Equals(script, animated, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            pairs.TryAdd(script, (script, animated));
+            pairs.TryAdd(animated, (script, animated));
+        }
+
+        return pairs;
+    }
 
     public object? Unit(string rootId)
     {

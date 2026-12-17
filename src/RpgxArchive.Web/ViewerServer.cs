@@ -81,10 +81,13 @@ public static class ViewerServer
             }
 
             var parsed = ScriptParser.Parse(name, File.ReadAllText(path, Encoding.UTF8));
+            var versions = views.SceneVersions(Path.GetFileName(name));
             return Results.Ok(new
             {
                 parsed.Name,
                 parsed.Notes,
+                staticVersion = versions?.Static,
+                animatedVersion = versions is { } pair && File.Exists(Path.Combine(scriptsRoot, pair.Animated + ".txt")) ? pair.Animated : null,
                 messages = parsed.Messages.Select(m => new
                 {
                     m.Index,
